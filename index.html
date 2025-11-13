@@ -12,7 +12,7 @@
     .wrap{max-width:800px;margin:8px auto;padding:8px}
     header{display:flex;gap:12px;align-items:center}
     h1{margin:0;font-size:22px}
-    .card{background:var(--card);border-radius:12px;padding:10px;box-shadow:0 3 10px rgba(11,18,32,.10);margin-bottom:10px}
+    .card{background:var(--card);border-radius:12px;padding:10px;box-shadow:0 3px 10px rgba(11,18,32,.10);margin-bottom:10px}
     .grid{display:grid;grid-template-columns:1fr;gap:10px;margin-top:10px}
     label{display:block;font-size:15px;color:var(--muted);margin-bottom:6px}
     input[type=number],select{width:100%;padding:14px 8px;border-radius:8px;border:1px solid #e6eef6;font-size:18px}
@@ -88,7 +88,7 @@
             <!-- Will be replaced by script with Open / Print / Download buttons -->
           </div>
           <div class="info">
-            This generator calculates the unwrapped lateral surface of a lampshade (truncated cone). The template will be exported as a printable, multipage PDF, ready for assembly. Mathematical notes...
+            This generator calculates the unwrapped lateral surface of a lampshade (truncated cone). The template will be exported as a printable, multipage PDF, ready for assembly. Mathematical notes available in the code.
           </div>
         </div>
       </div>
@@ -165,98 +165,95 @@
       if (paperScale === '0.5') userScale = 0.5;
       else if (paperScale === '1') userScale = 1;
       else if (paperScale === 'fit') {
-        // make content width fit into one page width if possible, otherwise set to 1 so tiling will produce multiple pages
         const printableWidth = pageWidth - marginPt * 2;
         userScale = Math.min(1, printableWidth / fullWidthPt);
       }
 
-      // final canvas pixel sizes (we will scale the canvas drawing using ctx.scale(userScale,userScale))
-      const fullCanvasW = Math.max(1, Math.ceil(fullWidthPt * userScale));
-      const fullCanvasH = Math.max(1, Math.ceil(fullHeightPt * userScale));
+      // Instead of drawing into one huge canvas (which can exceed browser limits), render each PDF page individually.
+      // Each page will draw the portion of the overall canvas corresponding to that page (tiling).
 
-      // create a big offscreen canvas for the whole template
-      const fullCanvas = document.createElement('canvas');
-      fullCanvas.width = fullCanvasW;
-      fullCanvas.height = fullCanvasH;
-      const fctx = fullCanvas.getContext('2d');
+      // content tile size in points (area inside margins)
+      const tileContentWpt = pageWidth - marginPt * 2;
+      const tileContentHpt = pageHeight - marginPt * 2;
 
-      // perform drawing scaled so 1pt units are used then scaled by userScale
-      fctx.save();
-      fctx.scale(userScale, userScale);
+      const cols = Math.max(1, Math.ceil(fullWidthPt / tileContentWpt));
+      const rows = Math.max(1, Math.ceil(fullHeightPt / tileContentHpt));
 
-      // white background
-      fctx.fillStyle = '#ffffff';
-      fctx.fillRect(0, 0, fullWidthPt, fullHeightPt);
-
-      // title
-      fctx.fillStyle = '#1f2d55';
-      fctx.font = '16px system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial';
-      fctx.fillText('Lampshade Template', marginPt, 28);
-
-      // center for the sector
+      // center for the sector in full-canvas coordinates (points)
       const cx = marginPt + rOuterPt;
       const cy = marginPt + headerHeight + rOuterPt;
 
-      // draw annular sector
-      const steps = Math.max(120, Math.floor((angleSpan / (Math.PI * 2)) * 360)); // resolution based on angle
-      fctx.beginPath();
-      for (let i = 0; i <= steps; i++) {
-        const t = -angleSpan / 2 + (angleSpan) * (i / steps);
-        const p = polarToCartesian(rOuterPt, t, cx, cy);
-        if (i === 0) fctx.moveTo(p.x, p.y); else fctx.lineTo(p.x, p.y);
+      // drawing helper: draws the full scene (title + sector + annotations) in point coordinates onto a provided 2D context
+      function drawFullScene(ctx) {
+        // ctx is already scaled by userScale and translated so that full-canvas coordinates map into the page canvas correctly
+        // white background (draw a sufficiently large rect)
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, fullWidthPt + 10, fullHeightPt + 10);
+
+        // title
+        ctx.fillStyle = '#1f2d55';
+        ctx.font = '16px system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial';
+        ctx.fillText('Lampshade Template', marginPt, 28);
+
+        // draw annular sector
+        const steps = Math.max(120, Math.floor((angleSpan / (Math.PI * 2)) * 360)); // resolution based on angle
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const t = -angleSpan / 2 + (angleSpan) * (i / steps);
+          const p = polarToCartesian(rOuterPt, t, cx, cy);
+          if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+        }
+        for (let i = steps; i >= 0; i--) {
+          const t = -angleSpan / 2 + (angleSpan) * (i / steps);
+          const p = polarToCartesian(rInnerPt, t, cx, cy);
+          ctx.lineTo(p.x, p.y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#2b6cb0';
+        ctx.stroke();
+
+        // dashed cut/align lines at the ends of the sector
+        const startAngle = -angleSpan / 2;
+        const endAngle = angleSpan / 2;
+        const startPtOut = polarToCartesian(rOuterPt, startAngle, cx, cy);
+        const startPtIn = polarToCartesian(rInnerPt, startAngle, cx, cy);
+        const endPtOut = polarToCartesian(rOuterPt, endAngle, cx, cy);
+        const endPtIn = polarToCartesian(rInnerPt, endAngle, cx, cy);
+
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = 'rgba(200,40,40,0.95)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(startPtOut.x, startPtOut.y);
+        ctx.lineTo(startPtIn.x, startPtIn.y);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(endPtOut.x, endPtOut.y);
+        ctx.lineTo(endPtIn.x, endPtIn.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // page join labels
+        ctx.fillStyle = 'rgba(60,10,40,0.8)';
+        ctx.font = '10px system-ui, sans-serif';
+        ctx.fillText(`Outer radius: ${fromMM(rOuterMM, unit).toFixed(2)} ${unit}`, marginPt, fullHeightPt - marginPt - 8);
+        ctx.fillText(`Inner radius: ${fromMM(rInnerMM, unit).toFixed(2)} ${unit}`, marginPt, fullHeightPt - marginPt - 22);
+        ctx.fillText(`Sector angle: ${(geom.theta * 180 / Math.PI).toFixed(2)}°`, marginPt, fullHeightPt - marginPt - 36);
       }
-      for (let i = steps; i >= 0; i--) {
-        const t = -angleSpan / 2 + (angleSpan) * (i / steps);
-        const p = polarToCartesian(rInnerPt, t, cx, cy);
-        fctx.lineTo(p.x, p.y);
-      }
-      fctx.closePath();
-      fctx.fillStyle = '#ffffff';
-      fctx.fill();
-      fctx.lineWidth = 2;
-      fctx.strokeStyle = '#2b6cb0';
-      fctx.stroke();
 
-      // dashed cut/align lines at the ends of the sector
-      const startAngle = -angleSpan / 2;
-      const endAngle = angleSpan / 2;
-      const startPtOut = polarToCartesian(rOuterPt, startAngle, cx, cy);
-      const startPtIn = polarToCartesian(rInnerPt, startAngle, cx, cy);
-      const endPtOut = polarToCartesian(rOuterPt, endAngle, cx, cy);
-      const endPtIn = polarToCartesian(rInnerPt, endAngle, cx, cy);
-
-      fctx.setLineDash([6, 4]);
-      fctx.strokeStyle = 'rgba(200,40,40,0.95)';
-      fctx.lineWidth = 1.5;
-      fctx.beginPath();
-      fctx.moveTo(startPtOut.x, startPtOut.y);
-      fctx.lineTo(startPtIn.x, startPtIn.y);
-      fctx.stroke();
-
-      fctx.beginPath();
-      fctx.moveTo(endPtOut.x, endPtOut.y);
-      fctx.lineTo(endPtIn.x, endPtIn.y);
-      fctx.stroke();
-      fctx.setLineDash([]);
-
-      // page join labels
-      fctx.fillStyle = 'rgba(60,10,40,0.8)';
-      fctx.font = '10px system-ui, sans-serif';
-      fctx.fillText(`Outer radius: ${fromMM(rOuterMM, unit).toFixed(2)} ${unit}`, marginPt, fullHeightPt - marginPt - 8);
-      fctx.fillText(`Inner radius: ${fromMM(rInnerMM, unit).toFixed(2)} ${unit}`, marginPt, fullHeightPt - marginPt - 22);
-      fctx.fillText(`Sector angle: ${(geom.theta * 180 / Math.PI).toFixed(2)}°`, marginPt, fullHeightPt - marginPt - 36);
-
-      fctx.restore();
-
-      // Now slice the large canvas into A4 pages (with margins). Everything above is in point units scaled by userScale.
-      const marginPx = marginPt * userScale;
-      const tileW = Math.floor((pageWidth - marginPt * 2) * 1); // pageWidth in points, we'll use px coordinates of page canvas
-      const tileH = Math.floor((pageHeight - marginPt * 2) * 1);
-      // the draw offset in px when drawing the portion is marginPx
+      // iterate tiles/pages
       let pageNum = 1;
-      for (let y = 0; y < fullCanvas.height; y += Math.max(1, Math.floor(tileH))) {
-        for (let x = 0; x < fullCanvas.width; x += Math.max(1, Math.floor(tileW))) {
-          // create page canvas
+      for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < cols; col++) {
+          // compute the top-left point (in points) of this tile inside the full canvas
+          const offsetX = col * tileContentWpt;
+          const offsetY = row * tileContentHpt;
+
+          // create page canvas (we use pageWidth/pageHeight in px; drawing uses pt coordinates scaled by userScale)
           const pageCanvas = document.createElement('canvas');
           pageCanvas.width = pageWidth;
           pageCanvas.height = pageHeight;
@@ -266,21 +263,24 @@
           pctx.fillStyle = '#ffffff';
           pctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
 
-          // draw cropped portion of the full canvas onto the page canvas at margin position
-          pctx.drawImage(
-            fullCanvas,
-            x, y, // source x,y in px
-            Math.min(tileW, fullCanvas.width - x), // source w
-            Math.min(tileH, fullCanvas.height - y), // source h
-            marginPx, marginPx, // dest x,y
-            Math.min(tileW, fullCanvas.width - x), // dest w (px)
-            Math.min(tileH, fullCanvas.height - y) // dest h (px)
-          );
+          // convert margin to px (but our canvas is in points units because width equals pageWidth points)
+          // We'll draw in points, then scale by userScale so 1pt maps to userScale px
+          pctx.save();
+          pctx.scale(userScale, userScale);
 
-          // small page label for alignment
+          // Translate so that the full-canvas coordinate (offsetX, offsetY) maps to page margin (marginPt, marginPt)
+          pctx.translate(marginPt - offsetX, marginPt - offsetY);
+
+          // draw the scene (this draws the entire full canvas content but translation ensures only the required tile area appears on this page)
+          drawFullScene(pctx);
+
+          // put back to default transform
+          pctx.restore();
+
+          // small page label for alignment (draw on top, in device pixels)
           pctx.fillStyle = 'rgba(0,0,0,0.65)';
           pctx.font = '10px system-ui, sans-serif';
-          pctx.fillText(`Pg ${pageNum}`, marginPx + 4, 18);
+          pctx.fillText(`Pg ${pageNum}`, marginPt + 4, 18);
 
           // embed the canvas as PNG image into pdf-lib
           const pngDataUrl = pageCanvas.toDataURL('image/png');
@@ -343,13 +343,9 @@
             const f = document.getElementById('pdfFrame');
             function tryPrint(){
               try {
-                // Some browsers (Chrome on Android) allow printing of iframe contentWindow when it's same origin (blob)
                 f.contentWindow.focus();
                 f.contentWindow.print();
-                // after print we can close the window (optional)
-                // setTimeout(()=>window.close(), 500);
               } catch(e) {
-                // fallback: create a download link
                 try {
                   const a = document.createElement('a');
                   a.href = '${url}';
@@ -364,8 +360,7 @@
               }
             }
             f.onload = function(){ setTimeout(tryPrint, 350); };
-            // safety: if iframe doesn't load in 10s, show basic link
-            setTimeout(()=>{ const l = document.getElementById('dl'); if(!l){ const p = document.createElement('p'); p.id='dl'; p.innerHTML='<a href="${url}" download>Download PDF</a>'; document.body.appendChild(p);} }, 10000);
+            setTimeout(()=>{ const l = document.getElementById('dl'); if(!l){ const p = document.createElement('p'); p.id='dl'; p.innerHTML='<a href="${url}" download>Download PDF</a>'; document.body.appendChild(p);} },10000);
           <\/script>
         </body></html>`;
         w.document.open();
